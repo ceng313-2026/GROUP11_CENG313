@@ -113,7 +113,7 @@ We start with Option A. If time allows, we move to Option B.
 | B | Two stages: first find and crop the vessel region, then classify the crop | High |
 
 ### Tasks
-- [ ] 3D data pipeline and first version of the model
+- [x] 3D data pipeline and first version of the model
 - [ ] Training and first results
 - [ ] Comparison table: B0, B1, B2 and our model with the same CV and metric
 - [ ] Per-modality AUC (CTA / MRA / MRI)
