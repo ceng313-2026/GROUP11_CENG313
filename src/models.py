@@ -4,15 +4,16 @@ Owner: Can
 
 - MIPNet (B2): pretrained 2D CNN on maximum intensity projections from 3 views, 14 outputs
 - B1-DICOM: LightGBM per label on DICOM header features (src.data.header_features), our Kaggle submission
-- Planned: main model, 3D CNN with an auxiliary localizer head
+- Net3D (main model): 3D CNN on the whole volume, 14 outputs and an auxiliary localizer heatmap
 """
 import lightgbm as lgb
 import pandas as pd
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 import torchvision
 
-from src.utils import LABEL_COLS
+from src.utils import LABEL_COLS, LOCATION_COLS
 
 IMAGENET_MEAN = (0.485, 0.456, 0.406)
 IMAGENET_STD = (0.229, 0.224, 0.225)
@@ -63,3 +64,68 @@ def fit_b1_dicom(features, labels):
 def predict_b1_dicom(models, features):
     """Probabilities of fit_b1_dicom() models, a DataFrame with LABEL_COLS columns."""
     return pd.DataFrame({col: models[col].predict_proba(features)[:, 1] for col in LABEL_COLS}, index=features.index)
+
+
+class ResBlock3d(nn.Module):
+    """Two 3x3x3 convolutions with a shortcut (ResNet basic block). stride 2 halves every side."""
+
+    def __init__(self, in_ch, out_ch, stride=1):
+        super().__init__()
+        self.conv1 = nn.Conv3d(in_ch, out_ch, 3, stride, 1, bias=False)
+        self.bn1 = nn.BatchNorm3d(out_ch)
+        self.conv2 = nn.Conv3d(out_ch, out_ch, 3, 1, 1, bias=False)
+        self.bn2 = nn.BatchNorm3d(out_ch)
+        self.shortcut = nn.Identity() if stride == 1 and in_ch == out_ch else nn.Sequential(
+            nn.Conv3d(in_ch, out_ch, 1, stride, bias=False), nn.BatchNorm3d(out_ch))
+
+    def forward(self, x):
+        out = F.relu(self.bn1(self.conv1(x)), inplace=True)
+        out = self.bn2(self.conv2(out))
+        return F.relu(out + self.shortcut(x), inplace=True)
+
+
+class Net3D(nn.Module):
+    """Main model: a small 3D ResNet, trained from scratch, on the whole downsampled volume.
+
+    Input: uint8 tensor (batch, in_ch, D, H, W), e.g. (B, 2, 80, 96, 96) from src.train_3d.load_volumes()
+    (channel 0: mean of 2x2x2 blocks, channel 1: their maximum).
+    Output: (logits, heatmap)
+      logits:  (B, 14) in LABEL_COLS order, from the average and maximum of the deepest features
+      heatmap: (B, 13, D/4, H/4, W/4) logits, one channel per location in LOCATION_COLS order. It is
+               trained to be high at the localizer points (auxiliary task, src.train_3d.heatmap_loss).
+
+    The heatmap is the sum of 1x1x1 convolutions on the features of stages 2, 3 and 4 (the deeper
+    ones upsampled), like a small feature pyramid. So the deep features that the classifier uses
+    must also say where the aneurysm is, not only the shallow ones.
+    """
+
+    def __init__(self, in_ch=2, widths=(16, 32, 64, 128, 256), blocks=(1, 2, 2, 1), dropout=0.3):
+        super().__init__()
+        self.stem = nn.Sequential(nn.Conv3d(in_ch, widths[0], 3, 1, 1, bias=False),
+                                  nn.BatchNorm3d(widths[0]), nn.ReLU(inplace=True))
+        self.stages = nn.ModuleList()
+        for i, n in enumerate(blocks):  # every stage starts with stride 2
+            layers = [ResBlock3d(widths[i], widths[i + 1], stride=2)]
+            layers += [ResBlock3d(widths[i + 1], widths[i + 1]) for _ in range(n - 1)]
+            self.stages.append(nn.Sequential(*layers))
+        n_loc = len(LOCATION_COLS)
+        self.heat_heads = nn.ModuleList([nn.Conv3d(widths[i], n_loc, 1, bias=i == 2) for i in (2, 3, 4)])
+        # Start with a 1% chance at every cell: almost all cells are empty (focal loss, as in CenterNet).
+        # Small weights, so that the random features do not push some cells far above 1% at the start.
+        for head in self.heat_heads:
+            nn.init.normal_(head.weight, std=0.001)
+        nn.init.constant_(self.heat_heads[0].bias, -4.6)
+        self.head = nn.Sequential(nn.Dropout(dropout), nn.Linear(2 * widths[-1], len(LABEL_COLS)))
+
+    def forward(self, x):
+        x = self.stem(x.float() / 255)
+        features = []
+        for stage in self.stages:
+            x = stage(x)
+            features.append(x)
+        # features[1]: stride 4, features[2]: stride 8, features[3]: stride 16
+        size = features[1].shape[2:]
+        heatmap = sum(F.interpolate(head(f), size=size, mode="trilinear", align_corners=False) if i else head(f)
+                      for i, (head, f) in enumerate(zip(self.heat_heads, features[1:])))
+        pooled = torch.cat([x.mean(dim=(2, 3, 4)), x.amax(dim=(2, 3, 4))], dim=1)
+        return self.head(pooled), heatmap
