@@ -15,6 +15,9 @@ Auxiliary task: besides the 14 labels, Net3D predicts a heatmap with one channel
 target is a Gaussian around every localizer point (data/processed/localizers_vox.csv, from src/data.py)
 and zero everywhere for negative series. This tells the model where the aneurysm is during training;
 the hope is that it then looks at the vessels instead of at scanner and protocol details.
+The classifier also gets the peak of every heatmap channel (Net3D, heat_peaks), so where the
+heatmap finds something feeds the decision directly. With --aux-weight 0 (ablation) the model is
+the same, only the heatmap is not trained on the localizer points.
 
 Output in --out (<name> is --name, default 3d):
     oof_<name>.csv          out-of-fold predictions, same format as results/oof_b2.csv
@@ -52,8 +55,13 @@ LOC_SWAP = torch.tensor(LR_SWAP[:len(LOCATION_COLS)])  # location channel after 
 
 
 def _pool_volume(path, pool):
-    """One cached volume shrunk by `pool` along every axis: (2, D/pool, H/pool, W/pool) uint8, mean and max."""
-    volume = load_volume(path)
+    return pool_volume(load_volume(path), pool)
+
+
+def pool_volume(volume, pool=2):
+    """A volume of src.data (VOLUME_SHAPE, uint8) shrunk by `pool` along every axis: the model input,
+    (2, D/pool, H/pool, W/pool) uint8, mean and max of the blocks. For the submission:
+    Net3D()(torch.from_numpy(pool_volume(preprocess_series(folder)[0]))[None])."""
     d, h, w = (s // pool for s in volume.shape)
     blocks = volume.reshape(d, pool, h, pool, w, pool)
     mean = np.round(blocks.mean(axis=(1, 3, 5), dtype=np.float32)).astype(np.uint8)
@@ -265,7 +273,7 @@ def make_fit_predict(volumes, ok, points, row_of, args, log):
             shuffle=True, drop_last=True, **loader_args)
         valid_loader = DataLoader(VolumeDataset(volumes, valid_rows[valid_ok]), **loader_args)
 
-        model = Net3D().to(device)
+        model = Net3D(heat_peaks=not args.no_heat_peaks).to(device)
         optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
         # Learning rate: grows linearly over the first 10% of the steps (warmup), then cosine decay to 0
         total = args.epochs * len(train_loader)
@@ -339,11 +347,13 @@ def main():
     parser.add_argument("--out", default="results")
     parser.add_argument("--name", default="3d", help="name of the run in the output files")
     parser.add_argument("--folds", type=lambda s: [int(f) for f in s.split(",")], help="e.g. 0 or 0,1 (default: all)")
-    parser.add_argument("--epochs", type=int, default=20)
+    parser.add_argument("--epochs", type=int, default=30, help="fold 0 with 20 epochs was still improving at the end")
     parser.add_argument("--batch-size", type=int, default=8)
     parser.add_argument("--lr", type=float, default=1e-3)
     parser.add_argument("--weight-decay", type=float, default=1e-2)
     parser.add_argument("--aux-weight", type=float, default=0.2, help="weight of the heatmap loss, 0 = no auxiliary task")
+    parser.add_argument("--no-heat-peaks", action="store_true",
+                        help="classifier without the heatmap peaks (the first version, fold 0: 0.652)")
     parser.add_argument("--sigma-mm", type=float, default=8.0, help="size of the Gaussian around a localizer point")
     parser.add_argument("--pool", type=int, default=2, help="shrink factor of the cached volumes (2: 2 mm voxels)")
     parser.add_argument("--workers", type=int, default=None, help="threads for loading the volumes")

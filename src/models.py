@@ -91,15 +91,22 @@ class Net3D(nn.Module):
     (channel 0: mean of 2x2x2 blocks, channel 1: their maximum).
     Output: (logits, heatmap)
       logits:  (B, 14) in LABEL_COLS order, from the average and maximum of the deepest features
+               and (heat_peaks=True) the peaks of the heatmap
       heatmap: (B, 13, D/4, H/4, W/4) logits, one channel per location in LOCATION_COLS order. It is
                trained to be high at the localizer points (auxiliary task, src.train_3d.heatmap_loss).
 
     The heatmap is the sum of 1x1x1 convolutions on the features of stages 2, 3 and 4 (the deeper
     ones upsampled), like a small feature pyramid. So the deep features that the classifier uses
     must also say where the aneurysm is, not only the shallow ones.
+
+    heat_peaks: the classifier also gets the highest value of every heatmap channel (13 numbers) and
+    the highest value over all channels. In the first run (fold 0, without peaks) the heatmap found
+    the aneurysm in 62% of the series, but the classifier only saw the mean and maximum of the whole
+    volume's features, where a 5 mm finding is lost. The peaks pass "something that looks like an
+    aneurysm is here" straight to the decision.
     """
 
-    def __init__(self, in_ch=2, widths=(16, 32, 64, 128, 256), blocks=(1, 2, 2, 1), dropout=0.3):
+    def __init__(self, in_ch=2, widths=(16, 32, 64, 128, 256), blocks=(1, 2, 2, 1), dropout=0.3, heat_peaks=True):
         super().__init__()
         self.stem = nn.Sequential(nn.Conv3d(in_ch, widths[0], 3, 1, 1, bias=False),
                                   nn.BatchNorm3d(widths[0]), nn.ReLU(inplace=True))
@@ -115,7 +122,9 @@ class Net3D(nn.Module):
         for head in self.heat_heads:
             nn.init.normal_(head.weight, std=0.001)
         nn.init.constant_(self.heat_heads[0].bias, -4.6)
-        self.head = nn.Sequential(nn.Dropout(dropout), nn.Linear(2 * widths[-1], len(LABEL_COLS)))
+        self.heat_peaks = heat_peaks
+        self.dropout = nn.Dropout(dropout)
+        self.fc = nn.Linear(2 * widths[-1] + (n_loc + 1 if heat_peaks else 0), len(LABEL_COLS))
 
     def forward(self, x):
         x = self.stem(x.float() / 255)
@@ -127,5 +136,8 @@ class Net3D(nn.Module):
         size = features[1].shape[2:]
         heatmap = sum(F.interpolate(head(f), size=size, mode="trilinear", align_corners=False) if i else head(f)
                       for i, (head, f) in enumerate(zip(self.heat_heads, features[1:])))
-        pooled = torch.cat([x.mean(dim=(2, 3, 4)), x.amax(dim=(2, 3, 4))], dim=1)
-        return self.head(pooled), heatmap
+        inputs = [self.dropout(torch.cat([x.mean(dim=(2, 3, 4)), x.amax(dim=(2, 3, 4))], dim=1))]
+        if self.heat_peaks:
+            peaks = heatmap.flatten(2).amax(dim=2)  # (B, 13): highest cell of every location channel
+            inputs += [peaks, peaks.amax(dim=1, keepdim=True)]
+        return self.fc(torch.cat(inputs, dim=1)), heatmap

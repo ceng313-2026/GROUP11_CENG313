@@ -33,6 +33,7 @@ MODALITIES = ["CTA", "MRA", "MRI T2", "MRI T1post"]
 NAMES = {
     "b0": "B0", "b1_lr": "B1-LR", "b1_lgbm": "B1-LGBM", "b2": "B2", "b1_lgbm+b2": "B1-LGBM + B2",
     "b1_dicom": "B1-DICOM", "3d": "3D (ours)", "3d_noaux": "3D without localizer loss",
+    "3d_v1": "3D v1 (no heatmap peaks)",
 }
 DEFAULT_BLENDS = ["b1_lgbm+b2"]
 

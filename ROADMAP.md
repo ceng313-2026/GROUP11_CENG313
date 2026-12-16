@@ -114,10 +114,10 @@ We start with Option A. If time allows, we move to Option B.
 
 ### Tasks
 - [x] 3D data pipeline and first version of the model
-- [ ] Training and first results
-- [ ] Comparison table: B0, B1, B2 and our model with the same CV and metric
-- [ ] Per-modality AUC (CTA / MRA / MRI)
-- [ ] Ablation: with vs. without the auxiliary localizer loss
+- [x] Training and first results
+- [x] Comparison table: B0, B1, B2 and our model with the same CV and metric
+- [x] Per-modality AUC (CTA / MRA / MRI)
+- [x] Ablation: with vs. without the auxiliary localizer loss
 - [ ] At least one Kaggle submission, result added to README
 - [ ] `assignment2_solution.ipynb` and README update
 
