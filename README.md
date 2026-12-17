@@ -79,7 +79,13 @@ The full write-up is [`assignment1_eda_baseline.ipynb`](assignment1_eda_baseline
 
 ### Assignment 2 — Proposed Solution
 
-> TODO: describe the final model.
+Write-up: [`assignment2_solution.ipynb`](assignment2_solution.ipynb).
+
+- **Model (`src.models.Net3D`, `src/train_3d.py`):** a small 3D ResNet (4.7 M parameters, trained from scratch) on the whole cached volume, shrunk to 80 × 96 × 96 voxels of 2 mm with two channels (mean and maximum of every 2 × 2 × 2 block, so thin bright vessels are kept).
+- **Auxiliary task:** besides the 14 labels the network predicts a heatmap with one channel per location. Its target is a Gaussian (σ = 8 mm) around every localizer point, trained with the CenterNet focal loss (weight 0.2). The peak of every heatmap channel is also an input of the classifier, so a small finding is not lost in the average over the whole head.
+- **Training:** same 5 folds and metric as the baselines, loss weighted like the metric, AdamW with warmup and cosine decay, 30 epochs (last epoch used), flip/rotation/scale/shift/intensity augmentation on the GPU, left-right flip TTA. About 42 min per fold on a Kaggle GPU.
+- **Ablation:** the same model without the localizer loss (`--aux-weight 0`).
+- **Kaggle submission (`kaggle/submit_3d_notebook.py`):** runs the full preprocessing and the 5 fold models inside `predict()`. The DICOM files of a series are read by 16 threads at once, which cut the time per series from about 25 s to 5 s, so the hidden test set fits the 12-hour limit.
 
 ## Results
 
@@ -93,7 +99,9 @@ All results use the same 5-fold CV and the competition metric. Each fold is scor
 | B2 | 0.679 ± 0.012 | 0.704 | 0.654 | — |
 | B1 + B2 | 0.708 ± 0.005 | 0.727 | 0.690 | — |
 | B1-DICOM | 0.694 ± 0.008 | 0.727 | 0.660 | 0.610 public / 0.585 private |
-| Ours | | | | |
+| **3D (ours)** | **0.776 ± 0.011** | **0.786** | **0.765** | **0.754 public / 0.761 private** |
+| 3D without localizer loss (ablation) | 0.643 ± 0.008 | 0.661 | 0.624 | — |
+| 3D + B1-DICOM | 0.767 ± 0.008 | 0.790 | 0.744 | — |
 
 Score inside each modality (same metric, computed on the series of one modality in each fold):
 
@@ -104,8 +112,12 @@ Score inside each modality (same metric, computed on the series of one modality 
 | B2 | 0.668 | 0.647 | 0.570 | 0.624 |
 | B1 + B2 | 0.676 | 0.678 | 0.652 | 0.667 |
 | B1-DICOM | 0.661 | 0.646 | 0.657 | 0.623 |
+| **3D (ours)** | **0.795** | **0.753** | 0.662 | **0.740** |
+| 3D without localizer loss | 0.575 | 0.553 | 0.566 | 0.553 |
 
 B1 gets most of its score from the link between modality and positive rate. Inside CTA and MRA the image model B2 is clearly better than B1, so it learns from the vessels; on MRI T2 and T1post it is worse, because their projections do not show the vessels. Image and patient data are complementary: together they reach 0.708.
+
+Our 3D model (Assignment 2) is clearly the best on CTA, MRA and MRI T1post. On MRI T2, where the arteries are dark (flow void) and the slices thick, it is only level with B1-LGBM. Without the localizer loss the same network falls to 0.643, below B1: telling the model where the aneurysms are is what makes it learn from the image. Its Kaggle score (0.761 private) is close to its CV score, unlike B1-DICOM. Tables: `python -m src.report table --blend 3d+b1_dicom`.
 
 ## Repository Structure
 
@@ -115,11 +127,13 @@ GROUP11_CENG313/
 ├── requirements.txt
 ├── .gitignore                         # excludes data/
 ├── assignment1_eda_baseline.ipynb     # Assignment 1 write-up: EDA summary, baselines, comparison
-├── assignment2_solution.ipynb         # Assignment 2 (in progress)
+├── assignment2_solution.ipynb         # Assignment 2 write-up: 3D model, ablation, Kaggle submission
 ├── src/
 │   ├── __init__.py
 │   ├── data.py                        # DICOM loading, preprocessing, MIPs
-│   ├── models.py                      # model definitions
+│   ├── models.py                      # model definitions (B1-DICOM, MIPNet for B2, Net3D)
+│   ├── report.py                      # comparison tables and learning curves
+│   ├── train_3d.py                    # main model: 3D CNN with localizer heatmap, 5-fold CV
 │   ├── train_b2.py                    # baseline B2 training with 5-fold CV
 │   └── utils.py                       # competition metric, CV split, helpers
 ├── notebooks/                         # detailed analyses that the assignment notebooks summarize
@@ -268,6 +282,21 @@ This is a code competition: Kaggle runs our notebook again on the hidden test se
 2. New Notebook with the competition data and `group11-code` as inputs, accelerator None, **Internet off** (required for submissions). Paste `kaggle/submit_b1_notebook.py` into one cell, then Save Version → Save & Run All. The run prints the 5-fold CV score and writes `oof_b1_dicom.csv` (copy it to `results/`).
 3. Competition page → Submit Prediction → choose the notebook version. The score screenshot goes to `submissions/`.
 
+### 9. Main model (3D CNN)
+
+`src/train_3d.py` trains one `Net3D` per fold on the cached volumes, with the localizer heatmap as auxiliary task (settings in the docstring). It needs a GPU, so it runs on Kaggle: a notebook with the competition data, `group11-code` and `group11-volumes` as inputs, GPU on. Paste `kaggle/train_3d_notebook.py` into one cell (ours: `ahmetcan0/group11-train-3d`, about 3.5 h). The output has `oof_3d.csv`, `3d_log.csv`, `3d_args.json` and the fold models `models/3d_fold<k>.pt`; copy the CSV files to `results/`. The ablation is the same run with `--aux-weight 0 --name 3d_noaux`.
+
+```bash
+python -m src.report table --blend 3d+b1_dicom          # comparison table and table per modality (Markdown)
+python -m src.report curves results/3d_log.csv results/b2_log.csv results/3d_noaux_log.csv   # results/figures/learning_curves.png
+```
+
+### 10. Kaggle submission (3D model)
+
+1. New Notebook with these inputs: the competition data, `group11-code` (Datasets) and `group11-train-3d` (Notebooks, for the fold models). Accelerator GPU T4 x2 (or P100), **Internet off**.
+2. Paste `kaggle/submit_3d_notebook.py` into one cell and run it with `TIMING_ONLY = True`. It measures the time per series on 14 training series and prints how many series fit in 11 hours (ours: 5 s per series, about 7,900 series; the hidden test set has roughly 2,500–2,900).
+3. Set `TIMING_ONLY = False`, Save Version → Save & Run All, then Late Submission → choose the notebook version (ours: `tahaeren/group11-submit-3d`, version 3).
+
 ## Progress Log
 
 | Date | Who | What |
@@ -289,6 +318,10 @@ This is a code competition: Kaggle runs our notebook again on the hidden test se
 | 2026-11-11 | Can | B1-DICOM for the Kaggle late submission: B1 with inputs read from the DICOM header (`src.data.header_features`, `src.models.fit_b1_dicom`, `kaggle/submit_b1_notebook.py`), because test series have no `train.csv` row. Headers of all 4,348 series in 43 s. CV 0.694 ± 0.008, above B1-LGBM (0.666), mostly inside CTA (0.661 vs 0.590): header tags identify hospital and protocol. Submitted as a late submission |
 | 2026-11-11 | Can | Assignment 1 notebook ordered by the 7 graded sections: data overview with types, `describe()`, missing values and duplicates (found 3 duplicate rows in `train_localizers.csv`), missing values in the DICOM headers, preprocessing of the tabular inputs, B1-DICOM in the results, Kaggle submission section |
 | 2026-11-12 | Can | First B1-DICOM submission went over the 12-hour limit in the scoring run. Version 2 (cached training header features, one LightGBM thread, removes only the current series) scored 0.610 public, 0.585 private, well below CV 0.694. Most likely the header tags that identify hospital and protocol transfer less well to the hidden test set |
+| 2026-12-09 | Can | Main model (`src/train_3d.py`, `Net3D` in `src/models.py`): 3D ResNet on the whole volume (2 mm, mean and max channels) with an auxiliary localizer heatmap (CenterNet focal loss), Kaggle training script, comparison and learning-curve report (`src/report.py`) |
+| 2026-12-16 | Can | Heatmap peaks as extra inputs of the classifier. Full 5-fold run: CV 0.776 ± 0.011 (Aneurysm Present 0.786, locations 0.765), best in every modality except MRI T2. Ablation without the localizer loss: 0.643. 3D + B1-DICOM: 0.767, so patient data no longer adds to the score |
+| 2026-12-16 | Taha | Kaggle submission of the 3D model (`kaggle/submit_3d_notebook.py`). The time step showed 38 s per series, too slow for the hidden test set in 12 h: almost all of it was reading the DICOM files one by one (about 0.15 s per file on Kaggle). Reading them with 16 threads (same volumes as `src.data.preprocess_series`) cut it to 5 s per series |
+| 2026-12-17 | Taha | 3D late submission scored 0.754 public, 0.761 private (CV 0.776): unlike B1-DICOM, the CV score transfers to the hidden test set. Assignment 2 write-up (`assignment2_solution.ipynb`): method, comparison per modality and per location, ablation, learning curves, Kaggle submission, conclusion |
 
 ## Kaggle Submission History
 
@@ -296,6 +329,7 @@ This is a code competition: Kaggle runs our notebook again on the hidden test se
 | --- | --- | --- | --- | --- |
 | 2026-11-11 | B1-DICOM | – | – | Late submission, notebook `group11-b1-dicom-submission` version 1, CV 0.694. Failed: the scoring run went over the 12-hour limit |
 | 2026-11-12 | B1-DICOM | 0.60959 | 0.58457 | Version 2, scored ([screenshot](submissions/b1_dicom_late_submission.png)): training header features from the code dataset, one LightGBM thread, removes only the current series from `/kaggle/shared` |
+| 2026-12-16 | 3D (ours) | 0.75428 | 0.76115 | Notebook `group11-submit-3d` version 3, CV 0.776 ([screenshot](submissions/3d_late_submission.png)): 5 fold models with flip TTA, DICOM files read by 16 threads (5 s per series) |
 
 ## References
 
