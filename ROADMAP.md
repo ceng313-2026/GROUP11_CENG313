@@ -20,7 +20,7 @@ Project plan for the CENG313 Introduction to Data Science term project, based on
 | Nov 16 – Nov 20 | Midterm week — no project work | |
 | Nov 23 – Dec 6 | Main model: setup and training | |
 | Dec 7 – Dec 13 | Experiments, comparison, Kaggle submission | |
-| Dec 14 – Dec 18 | Assignment 2 notebook + README update | **Assignment 2 due (Dec, week 3)** |
+| Dec 14 – Dec 18 | Assignment 2 notebook + README update | **Assignment 2 due (Dec 30, 23:59)** |
 
 ---
 
@@ -120,6 +120,7 @@ We start with Option A. If time allows, we move to Option B.
 - [x] Ablation: with vs. without the auxiliary localizer loss
 - [x] At least one Kaggle submission, result added to README
 - [x] `assignment2_solution.ipynb` and README update
+- [x] Tag `assignment2` on `main` (due 30 Dec, 23:59)
 
 ---
 

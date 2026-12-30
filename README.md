@@ -29,7 +29,6 @@ Each sample is a 3D brain scan (a series of slices) from CTA, MRA or MRI. For ea
 | Modality | CTA 1,808 · MRA 1,252 · MRI T2 983 · MRI T1post 305 |
 | Aneurysm Present | 1,863 positive series (42.8%) |
 | Localizers | 2,254 rows in `train_localizers.csv` |
-
 | Patients | 4,348: every series has its own DICOM `PatientID` (`train.csv` has no patient ID) |
 | Slices per series | 15 to 1,441 (median: CTA 334, MRA 164, MRI T1post 166, MRI T2 30) |
 | Distance between slices | 0.25 to 10 mm (median: MRA 0.55, CTA 0.62, MRI T1post 1.0, MRI T2 5.0) |
@@ -322,6 +321,7 @@ python -m src.report curves results/3d_log.csv results/b2_log.csv results/3d_noa
 | 2026-12-16 | Can | Heatmap peaks as extra inputs of the classifier. Full 5-fold run: CV 0.776 ± 0.011 (Aneurysm Present 0.786, locations 0.765), best in every modality except MRI T2. Ablation without the localizer loss: 0.643. 3D + B1-DICOM: 0.767, so patient data no longer adds to the score |
 | 2026-12-16 | Taha | Kaggle submission of the 3D model (`kaggle/submit_3d_notebook.py`). The time step showed 38 s per series, too slow for the hidden test set in 12 h: almost all of it was reading the DICOM files one by one (about 0.15 s per file on Kaggle). Reading them with 16 threads (same volumes as `src.data.preprocess_series`) cut it to 5 s per series |
 | 2026-12-17 | Taha | 3D late submission scored 0.754 public, 0.761 private (CV 0.776): unlike B1-DICOM, the CV score transfers to the hidden test set. Assignment 2 write-up (`assignment2_solution.ipynb`): method, comparison per modality and per location, ablation, learning curves, Kaggle submission, conclusion |
+| 2026-12-22 | Can | Second check of the Assignment 2 notebook: recomputed the tables from `results/oof_*.csv` (all identical) and corrected sentences that did not match the data (role of the heatmap at prediction time, most common locations, learning curves of B2 and the 3D model) |
 
 ## Kaggle Submission History
 
